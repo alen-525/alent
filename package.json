@@ -1,0 +1,35 @@
+{
+  "name": "alent",
+  "version": "0.1.0",
+  "description": "A personal local command line tool.",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "alent": "./src/cli.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@11.21.0",
+  "scripts": {
+    "start": "node src/cli.ts",
+    "dev": "node --watch src/cli.ts",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check:env": "node scripts/check-env.ts",
+    "check": "pnpm lint && pnpm typecheck && pnpm test"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "commander": "^15.1.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
