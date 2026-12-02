@@ -51,6 +51,8 @@ tests/              Vitest 测试
 
 ## 开发
 
+编码与架构护栏（导入后缀、可擦除语法、配置与日志复用、交付门禁）详见 [AGENTS.md](AGENTS.md)。
+
 ```bash
 pnpm dev        # node --watch src/cli.ts
 pnpm test       # Vitest
