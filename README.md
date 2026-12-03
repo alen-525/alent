@@ -24,8 +24,8 @@ pnpm link --global   # 之后全局可用 alent
 ## 使用
 
 ```bash
-alent                            # 使用 default profile
-alent work                       # 使用 work profile
+alent                            # 用 default profile 进入交互界面
+alent work                       # 用 work profile 进入交互界面
 alent profile create work        # 创建 profile
 alent profile list               # 列出 profile
 alent profile show work          # 查看 profile
@@ -34,7 +34,17 @@ alent doctor                     # 查看运行环境与配置解析结果
 alent doctor --profile work
 ```
 
-`alent <profile>` 不接受额外参数；M2 起会进入交互界面，参数不转发。
+`alent <profile>` 不接受额外参数，参数不会转发给 Agent。
+
+### M2 Demo 交互界面
+
+`alent` / `alent <profile>` 会进入常驻交互界面。当前是 Demo：内置 mock agent，不调用真实模型。
+
+- 直接输入文本即可对话，回复以流式方式输出；上下文在会话内保持。
+- `/help` 显示帮助，`/clear` 清空上下文，`/exit` 退出。
+- 输入包含「写文件」时，先展示要写入的内容并询问 `批准写入? [y/N]`，只有输入 `y` 才落盘。
+- Ctrl-C：流式回复中取消当前回复；空闲时连按两次退出。
+- 支持管道 stdin，便于脚本与测试：`printf '/help\n/exit\n' | alent`。
 
 ## 配置
 

@@ -160,14 +160,19 @@ Config entries:
   apiKey = sk-****abcd (file)
 ```
 
-启动摘要（M1 占位，M2 替换为真正启动）：
+启动（M2 Demo 已实现）：
 
 ```text
 Profile: work (cli)
 Config: /Users/alen/.config/alent/profiles/work/config.json
 Data: /Users/alen/.config/alent/profiles/work/data
 Working dir: /Users/alen/Documents/alent (启动目录)
-启动器尚未接入：已解析 profile；M2 在此进入交互界面，alent 不转发参数。
+alent M2 Demo（mock agent，不调用真实模型）
+可用命令:
+  /help   显示帮助
+  /clear  清空当前会话上下文
+  /exit   退出
+输入普通文本即可对话；输入「写文件」会触发一次写入审批演示。
 ```
 
 `doctor` 在现有输出前增加一行 `Profile: work (cli)`，其余格式不变——现有测试断言的
@@ -393,15 +398,15 @@ export interface ResolvedConfig {
 
 ## 9. 里程碑
 
-| 阶段       | 内容                                                                                                                  | 交付                       |
-| ---------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| M1（本轮） | profile 模型 / 选择 / create / list / show / remove、doctor 改造、打码、测试、文档                                    | 第 10 节验收标准全绿       |
-| M2         | 启动器：进入 Agent 的交互界面（类似 Claude Code），cwd = 启动目录，env 合并，stdio 继承，不转发参数，退出码与信号转发 | `alent <profile>` 真正启动 |
-| M3         | `data/` 落地会话历史；可选 `alent use` 持久化当前 profile（`state.json`，届时先定归属）                               | 会话隔离可验证             |
-| M4         | profile 导出 / 导入、评估数据迁移到 `XDG_DATA_HOME`                                                                   | 按需                       |
+| 阶段              | 内容                                                                                         | 交付                 |
+| ----------------- | -------------------------------------------------------------------------------------------- | -------------------- |
+| M1（本轮）        | profile 模型 / 选择 / create / list / show / remove、doctor 改造、打码、测试、文档           | 第 10 节验收标准全绿 |
+| M2（Demo 已实现） | 交互式终端：mock agent、流式输出、/help /clear /exit、写入前审批；cwd = 启动目录，不转发参数 | 可交互的 Demo        |
+| M3                | `data/` 落地会话历史；可选 `alent use` 持久化当前 profile（`state.json`，届时先定归属）      | 会话隔离可验证       |
+| M4                | profile 导出 / 导入、评估数据迁移到 `XDG_DATA_HOME`                                          | 按需                 |
 
-M2 需要先定：交互界面是「外部 Agent 命令」还是「内置 TUI」。外部命令场景下，profile
-配置键为 `command` / `env`（不需要 `args`：alent 不转发参数），仍受「值为字符串」契约限制。
+M2 Demo 采用内置 TUI（`src/core/chat.ts` + `src/core/chat-session.ts`），mock agent 不调用
+真实模型；真实 LLM、工具集与会话持久化留到后续。Demo 支持管道 stdin，便于自动化测试。
 
 ## 10. 验收标准（M1）
 

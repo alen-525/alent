@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -73,6 +74,22 @@ function runFail(
     stdout: result.stdout ?? "",
     stderr: result.stderr ?? "",
   };
+}
+
+function runWithInput(
+  input: string,
+  args: string[],
+  configHome: string,
+  options: RunOptions = {},
+): string {
+  const result = spawnSync(process.execPath, [cliPath, ...args], {
+    encoding: "utf8",
+    input,
+    env: cleanEnv(configHome, options.env),
+    cwd: options.cwd,
+    timeout: 10_000,
+  });
+  return result.stdout ?? "";
 }
 
 function profilePath(home: string, name: string, ...parts: string[]): string {
@@ -188,7 +205,7 @@ describe("alent CLI", () => {
     const cwd = makeHome();
     run(["profile", "create", "work"], home);
 
-    const output = run(["work"], home, { cwd });
+    const output = runWithInput("/exit\n", ["work"], home, { cwd });
 
     expect(output).toContain("Profile: work (cli)");
     expect(output).toContain(`Working dir: ${realpathSync(cwd)} (启动目录)`);
@@ -197,7 +214,7 @@ describe("alent CLI", () => {
   it("falls back to the legacy config for default", () => {
     const home = makeHome('{"region":"cn"}');
 
-    const output = run([], home);
+    const output = runWithInput("/exit\n", [], home);
 
     expect(output).toContain("Profile: default (default)");
     expect(output).toContain(
@@ -237,5 +254,74 @@ describe("alent CLI", () => {
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("不接受额外参数");
+  });
+
+  it("enters the interactive demo and exits on /exit", () => {
+    const home = makeHome();
+    const cwd = makeHome();
+    run(["profile", "create", "work"], home);
+
+    const output = runWithInput("/exit\n", ["work"], home, { cwd });
+
+    expect(output).toContain("alent M2 Demo");
+    expect(output).toContain("再见");
+  });
+
+  it("streams a demo reply", () => {
+    const home = makeHome();
+    run(["profile", "create", "work"], home);
+
+    const output = runWithInput("hello\n/exit\n", ["work"], home, {
+      cwd: makeHome(),
+    });
+
+    expect(output).toContain("收到：「hello」");
+    expect(output).toContain("M2 的 Demo 回复");
+  });
+
+  it("handles /help and /clear", () => {
+    const home = makeHome();
+    run(["profile", "create", "work"], home);
+
+    const output = runWithInput(
+      "/help\nhello\n/clear\n/exit\n",
+      ["work"],
+      home,
+      {
+        cwd: makeHome(),
+      },
+    );
+
+    expect(output).toContain("/clear");
+    expect(output).toContain("上下文已清空");
+  });
+
+  it("reports unknown slash commands", () => {
+    const home = makeHome();
+    run(["profile", "create", "work"], home);
+
+    const output = runWithInput("/nope\n/exit\n", ["work"], home, {
+      cwd: makeHome(),
+    });
+
+    expect(output).toContain("未知命令：/nope");
+  });
+
+  it("asks before writing the demo file", () => {
+    const home = makeHome();
+    const cwd = makeHome();
+    run(["profile", "create", "work"], home);
+
+    const denied = runWithInput("写文件\nn\n/exit\n", ["work"], home, { cwd });
+    expect(denied).toContain("已取消，未写入任何文件");
+    expect(existsSync(path.join(cwd, "alent-demo.txt"))).toBe(false);
+
+    const approved = runWithInput("写文件\ny\n/exit\n", ["work"], home, {
+      cwd,
+    });
+    expect(approved).toContain("已写入。");
+    expect(readFileSync(path.join(cwd, "alent-demo.txt"), "utf8")).toContain(
+      "alent M2 Demo",
+    );
   });
 });

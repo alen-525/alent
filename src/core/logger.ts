@@ -5,6 +5,7 @@ export interface Logger {
   info(message: string): void;
   warn(message: string): void;
   error(message: string): void;
+  write(text: string): void;
 }
 
 export interface LoggerOptions {
@@ -29,6 +30,10 @@ export function createLogger(options: LoggerOptions = {}): Logger {
     info: (message) => emit("info", message, threshold),
     warn: (message) => emit("warn", message, threshold),
     error: (message) => emit("error", message, threshold),
+    // 交互式界面的原始输出：不追加换行，也不受日志级别过滤。
+    write: (text) => {
+      process.stdout.write(text);
+    },
   };
 }
 

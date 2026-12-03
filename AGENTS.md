@@ -421,9 +421,10 @@ pnpm biome check --write . && pnpm tsc --noEmit && pnpm vitest run
 - Node `v26.7.0`（本地）／CI 覆盖 24、26；pnpm `11.21.0`
 - TS `7.0.2`、Biome `2.6.9`、Vitest `5.1.2`、commander `15.1.0`
 - 现有测试：`tests/config.test.ts`（9 例）、`tests/profile.test.ts`（11 例）、
-  `tests/mask.test.ts`（3 例）、`tests/cli.test.ts`（16 例），共 39 例，全绿
-- 现有命令：`doctor`（打印 Node/平台/配置文件路径与配置项来源）、
-  `profile create/list/show/remove`、`alent <profile>`（M1 解析摘要）
+  `tests/mask.test.ts`（3 例）、`tests/chat.test.ts`（7 例）、`tests/cli.test.ts`（21 例），
+  共 51 例，全绿
+- 现有命令：`doctor`、`profile create/list/show/remove`、`alent` / `alent <profile>`
+  （M2 Demo：mock agent 交互界面）
 - 三道门禁当前均通过；任何一次提交前它们也必须通过
 
 改动若让上述任一数字或行为变化，属于**有意变更**：在提交信息里说明，并同步本文件与 `README.md`。

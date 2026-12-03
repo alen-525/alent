@@ -7,6 +7,7 @@ import {
   resolveProfileSelection,
   resolveReservedProfileNames,
 } from "../config/profiles.ts";
+import { runChatSession } from "../core/chat-session.ts";
 import { createLogger } from "../core/logger.ts";
 import { errorMessage } from "../utils/errors.ts";
 
@@ -15,7 +16,7 @@ export function registerStartCommand(program: Command): void {
     .arguments("[profile] [args...]")
     .allowUnknownOption()
     .usage("[options] [profile]")
-    .action((cliProfile: string | undefined, args: string[]) => {
+    .action(async (cliProfile: string | undefined, args: string[]) => {
       const log = createLogger();
 
       try {
@@ -46,9 +47,13 @@ export function registerStartCommand(program: Command): void {
         log.info(`Config: ${config.filePath}${legacy}`);
         log.info(`Data: ${paths.dataDir}`);
         log.info(`Working dir: ${process.cwd()} (启动目录)`);
-        log.info(
-          "启动器尚未接入：已解析 profile；M2 在此进入交互界面，alent 不转发参数。",
-        );
+        await runChatSession({
+          profile: selection.name,
+          workingDir: process.cwd(),
+          input: process.stdin,
+          write: (chunk) => log.write(chunk),
+          isInteractive: process.stdin.isTTY === true,
+        });
       } catch (error) {
         log.error(errorMessage(error));
         process.exitCode = 1;
