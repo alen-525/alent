@@ -9,7 +9,8 @@ alent 是一个个人本地 CLI Agent 工具。当前仓库只有 `doctor` 命�
 本轮把 **profile** 引入为隔离单元：
 
 - `alent` 使用默认 profile 启动。
-- `alent <profile> [args...]` 使用指定 profile 启动。
+- `alent <profile>` 使用指定 profile 启动。启动器（M2）会进入独立的交互界面，
+  类似 Claude Code；alent 不接受额外参数，也不接管该界面的输入输出。
 - 每个 profile **只保存两样东西**：配置（`config.json`）和数据（`data/`）。
 - 提供 profile 的创建、列表、查看、删除。
 
@@ -39,6 +40,9 @@ profile 不保存工作目录、日志、缓存、锁、运行状态。工作目
 日志只走 stdout / stderr；M1 不落任何运行状态。后续新增状态时先决定归属，默认进
 `data/`，**不得**在 profile 根目录新增第三项。
 
+启动后的交互界面属于被启动的 Agent：alent 只做 profile 选择与进程启动，不转发参数、
+不解析该界面的输入输出。
+
 ## 3. Profile 模型
 
 ### 3.1 只保存配置和数据
@@ -54,29 +58,31 @@ profile 不保存工作目录、日志、缓存、锁、运行状态。工作目
 
 ```text
 $XDG_CONFIG_HOME/alent/          # 未设置时为 ~/.config/alent，下称 $ALENT_HOME
-├── config.json                  # default profile 的配置（沿用旧路径，零迁移）
-├── data/                        # default profile 的数据目录
-└── profiles/
-    └── work/
-        ├── config.json
-        └── data/
+├── profiles/
+│   ├── default/
+│   │   ├── config.json
+│   │   └── data/
+│   └── work/
+│       ├── config.json
+│       └── data/
+└── config.json                  # 旧路径：仅 default 兼容读取，迁移后可删
 ```
 
 约定：
 
-- **default** 的 profile root 就是 `$ALENT_HOME`。因为 root 同时是 profile 根，它额外
-  包含 `profiles/`；除此之外与命名 profile 结构一致。
-- **命名 profile** 的 root 是 `$ALENT_HOME/profiles/<name>`，根下严格只有
-  `config.json` 和 `data/`。
+- **所有 profile 一视同仁**：root = `$ALENT_HOME/profiles/<name>`，根下严格只有
+  `config.json` 和 `data/`；没有「配置目录」这一层。
+- **default 的读取顺序**：`profiles/default/config.json` → 旧 `$ALENT_HOME/config.json`
+  （仅当新文件不存在）→ 空配置。旧文件只读，alent 绝不写入。
+- `doctor` 命中旧文件时把路径标注为 `(legacy)` 并提示迁移；一旦新文件出现，旧文件被忽略。
 - 路径只由 `resolveProfilePaths()` 计算，其他任何位置不得手拼（AGENTS.md R6）。
-- default profile 始终可用：`config.json` 缺失时按空配置处理（与现有行为一致）。
-  命名 profile 必须存在，未知名称直接报错，不自动创建。
+- default 始终可用；命名 profile 必须存在，未知名称直接报错，不自动创建。
 
 ### 3.3 名称规则
 
 - 正则：`^[a-z][a-z0-9-]{0,31}$`（小写字母开头，仅小写字母 / 数字 / 连字符，1–32 字符）。
-- 保留字：`default`、`help`，以及全部顶层命令名（当前为 `doctor`、`profile`），
-  避免与命令分发冲突。
+- 保留字：`help`，以及全部顶层命令名（当前为 `doctor`、`profile`），避免与命令分发冲突。
+  `default` 是合法名称，也是未指定 profile 时的回退值。
 - 强制小写：macOS APFS 大小写不敏感，`Work` 与 `work` 会落到同一目录却产生两套逻辑身份。
 - 正则本身已排除 `.`、`..`、`/`、空格、以 `-` 开头的写法。
 
@@ -86,8 +92,7 @@ $XDG_CONFIG_HOME/alent/          # 未设置时为 ~/.config/alent，下称 $ALE
 
 ```text
 alent                              # 选择 default profile（M1 打印解析结果）
-alent <profile>                    # 选择指定 profile
-alent <profile> [args...]          # M2 透传给 Agent；M1 报错「启动器未接入」
+alent <profile>                    # 选择指定 profile（M2 进入交互界面）
 alent doctor [--profile <name>]    # 环境与配置检查，按 profile 解析
 alent profile create <name> [--from <name>]
 alent profile list
@@ -97,6 +102,9 @@ alent profile remove <name> --force
 
 工作目录：所有命令都使用运行命令时的当前目录（`process.cwd()`），alent 不做 chdir，
 也不把工作目录写进 profile。
+
+参数：`alent <profile>` 之后不接受任何额外参数（包括选项）。启动进入交互界面后，所有
+操作都在那个界面里完成；alent 不转发、不解析。
 
 ### 4.2 profile 选择优先级
 
@@ -136,9 +144,11 @@ alent profile remove <name> --force
 
 ```text
 NAME     CONFIG
-default  /Users/alen/.config/alent/config.json (missing)
+default  /Users/alen/.config/alent/profiles/default/config.json (missing)
 work     /Users/alen/.config/alent/profiles/work/config.json
 ```
+
+`list` 只看新路径；旧路径是否被 default 读取由 `doctor` 说明。
 
 查看：
 
@@ -157,23 +167,24 @@ Profile: work (cli)
 Config: /Users/alen/.config/alent/profiles/work/config.json
 Data: /Users/alen/.config/alent/profiles/work/data
 Working dir: /Users/alen/Documents/alent (启动目录)
-启动器尚未接入：已解析 profile，M2 在此接入 Agent 进程。
+启动器尚未接入：已解析 profile；M2 在此进入交互界面，alent 不转发参数。
 ```
 
 `doctor` 在现有输出前增加一行 `Profile: work (cli)`，其余格式不变——现有测试断言的
-`region = cn (file)`、`(missing)` 必须继续成立。
+`region = cn (file)`、`(missing)` 必须继续成立。default 命中旧路径时，`Config file`
+行追加 `(legacy)`。
 
 ### 4.5 与 commander 的兼容实现
 
 - 子命令用 `program.command(...)` 注册。
 - `alent <profile>` 用 program 级
-  `program.arguments("[profile] [args...]").allowUnknownOption().allowExcessArguments()` +
-  action 实现；不手写 `process.argv` 解析（AGENTS.md §5）。
+  `program.arguments("[profile] [args...]").allowUnknownOption().usage("[options] [profile]")`
+  加 action 实现；不手写 `process.argv` 解析（AGENTS.md §5）。`[args...]` 只用于拦截：
+  action 里发现多余 token 就报中文错误，不转发给任何人。
 - 已在 commander 15.1.0 实测：`alent work` 落到 program action，`alent doctor` 仍命中子命令，
-  `alent profile create work` 正常分发。
-- 已知限制：`--help` / `--version` 是 program 级选项，`alent work --help` 会显示 help。
-  M2 需要向 Agent 透传这两个参数时，用 `--` 分隔或改用 `alent run <profile> -- ...`，
-  在 M2 方案中定稿。
+  `alent profile create work` 正常分发；`alent work foo` / `alent work --foo` 能被 action 拦截。
+- `--help` / `--version` 是 alent 自己的选项：`alent --help` 显示帮助，`alent work --help`
+  也显示帮助、不进入交互界面，这是有意行为。
 
 ### 4.6 退出码与错误文案
 
@@ -186,11 +197,10 @@ Working dir: /Users/alen/Documents/alent (启动目录)
 | 已存在               | `profile "work" 已存在: <path>。使用 alent profile list 查看。`                            |
 | 不存在               | `profile "work" 不存在: <path>。先运行 alent profile create work。`                        |
 | `--from` 源不存在    | `源 profile "base" 不存在: <path>。`                                                       |
-| 删除 default         | `default profile 不可删除；如需清理请手动处理 <path>。`                                    |
 | 未确认删除           | `删除 profile "work" 会同时删除 <dataDir>；确认请加 --force。`                             |
 | 配置损坏             | 沿用 `配置文件不是合法 JSON: <path> (...)` / `配置项 x 必须是字符串`                       |
 | `ALENT_PROFILE` 非法 | `ALENT_PROFILE="..." 不是合法 profile 名称：...`                                           |
-| M1 传参              | `启动器尚未接入，暂不能转发参数；本轮仅支持 alent <profile>。`                             |
+| 额外参数             | `alent 不接受额外参数；启动交互界面后再操作。`                                             |
 
 ## 5. 配置层改造
 
@@ -221,6 +231,8 @@ profile 选择独立于配置值：`ALENT_PROFILE` 只决定读哪个文件，�
 - M1 **不定义任何特殊键**：`config.json` 里的键就是配置项，原样读取、原样展示
   （敏感键按 5.4 打码）。后续里程碑需要约定键时，按 R8 补文档、测试与打码。
 - `data/` 在 M1 只创建空目录，内容由 M3 定义。
+- 兼容读取：default 的新路径缺失且旧 `$ALENT_HOME/config.json` 存在时，按旧文件读取
+  （`ResolvedConfig.filePath` 指向旧路径）；旧文件只读不写。新路径出现后旧文件被忽略。
 
 ### 5.4 敏感值打码
 
@@ -246,6 +258,7 @@ export interface ProfilePaths {
 }
 
 export function resolveAlentHome(env?: NodeJS.ProcessEnv): string;
+export function resolveLegacyConfigPath(env?: NodeJS.ProcessEnv): string;
 export function resolveProfilePaths(
   name?: string,
   env?: NodeJS.ProcessEnv,
@@ -253,16 +266,20 @@ export function resolveProfilePaths(
 export function resolveProfileSelection(
   cliProfile: string | undefined,
   env?: NodeJS.ProcessEnv,
+  reserved?: readonly string[],
 ): { name: string; source: ProfileSource };
 export function isValidProfileName(
   name: string,
   reserved?: readonly string[],
 ): boolean;
-export function listProfileNames(env?: NodeJS.ProcessEnv): string[];
+export function listProfileNames(
+  env?: NodeJS.ProcessEnv,
+  reserved?: readonly string[],
+): string[];
 export function profileExists(paths: ProfilePaths): boolean;
 export function createProfileLayout(
   paths: ProfilePaths,
-  options: { from?: ProfilePaths },
+  options: { values?: Record<string, string> },
 ): void;
 export function removeProfileLayout(paths: ProfilePaths): void;
 ```
@@ -289,7 +306,8 @@ export interface ResolvedConfig {
 }
 ```
 
-`resolveConfigPath(env)` 不传 profile 时行为不变，旧测试与 `doctor` 保持兼容。
+`resolveConfigPath(env)` 不传 profile 时返回 default 的新路径（行为不变）；`loadConfig`
+在 default 新路径缺失时回退读取 `resolveLegacyConfigPath(env)`。旧测试与 `doctor` 保持兼容。
 
 ### 5.6 目录创建与权限
 
@@ -324,10 +342,11 @@ export interface ResolvedConfig {
 
 - 敏感值打码，覆盖 `doctor`、`profile show`、启动摘要（摘要 M2 起展示配置项）。
 - 删除保护：
-  - 拒绝 `default`；
   - 必须显式 `--force` 才真正 `rmSync`；
-  - 删除前用 `path.relative($ALENT_HOME, root)` 校验 root 位于 `$ALENT_HOME` 之下，
-    且不等于 `$ALENT_HOME` 本身；不满足直接报错。
+  - 删除前校验 root 位于 `$ALENT_HOME/profiles/` 之下且不等于 `profiles/` 本身
+    （`path.relative`，不以 `..` 开头）；不满足直接报错；
+  - `default` 与命名 profile 同一套规则；删除 `profiles/default` 后若旧路径仍存在，
+    default 会回退读取旧配置，彻底清理需同时删除旧文件。
 - 创建目录 0700、配置文件 0600。
 - 未知 profile 不自动创建（避免拼写错误静默生成目录）。
 - 不跟随符号链接建目录；`remove` 只删 `profiles/<name>` 这一层，不递归越界。
@@ -338,16 +357,17 @@ export interface ResolvedConfig {
 
 ### 8.1 单元测试（`tests/config.test.ts`、`tests/profile.test.ts`）
 
-1. default 路径等于旧路径；`work` 路径等于 `profiles/work/...`。
-2. 名称校验：合法 / 大写 / 超长 / 连字符开头 / 保留字 / `..`。
+1. default 路径 = `profiles/default/...`；`work` 路径 = `profiles/work/...`。
+2. 名称校验：合法 / 大写 / 超长 / 连字符开头 / 保留字 / `..`；`default` 合法。
 3. 选择优先级：CLI > env > default；`ALENT_PROFILE` 非法时报错。
 4. 保留键不进入 `values`：`ALENT_PROFILE`、`ALENT_LOG_LEVEL`。
 5. profile 的 `config.json` 读取与 `ALENT_*` 覆盖。
 6. `createProfileLayout` 生成 `config.json` 与 `data/`，根目录**恰好**这两项；
    `--from` 复制源配置。
-7. 重复创建、`default` 创建均报错。
-8. `remove` 无 `--force` 不删除、`default` 拒绝、越界路径拒绝。
-9. 打码：`apiKey` / `token` 短值与长值、非敏感键原样。
+7. 重复创建报错；`default` 可以创建。
+8. `remove` 无 `--force` 不删除、越界路径拒绝；`default` 可删除。
+9. default 新路径缺失时读取旧 `$ALENT_HOME/config.json`；新路径出现后旧文件被忽略。
+10. 打码：`apiKey` / `token` 短值与长值、非敏感键原样。
 
 ### 8.2 CLI 测试（`tests/cli.test.ts`）
 
@@ -364,29 +384,33 @@ export interface ResolvedConfig {
 - `alent work` → 含 `Profile: work`，读到的是 work 的配置。
 - 在临时目录里以该目录为 `cwd` 运行 `alent work` → 摘要里的 `Working dir` 等于该临时
   目录并标注 `(启动目录)`。
-- `alent` → default，旧路径配置仍生效（兼容回归）。
+- `alent` → default，旧路径配置仍生效（兼容回归）；doctor 显示 `(legacy)` 并提示迁移。
+- 新布局下 `profile list` 的 default 路径是 `profiles/default/config.json`。
+- `alent work foo` / `alent work --foo` → 1，含「不接受额外参数」。
 - `doctor --profile work` → 打印 work 的配置与 `Profile: work (cli)`。
 - `ALENT_PROFILE=work alent doctor` → 命中 work，显示 `(env)`。
 - 未知 profile → 1，含「不存在」。
 
 ## 9. 里程碑
 
-| 阶段       | 内容                                                                                             | 交付                           |
-| ---------- | ------------------------------------------------------------------------------------------------ | ------------------------------ |
-| M1（本轮） | profile 模型 / 选择 / create / list / show / remove、doctor 改造、打码、测试、文档               | 第 10 节验收标准全绿           |
-| M2         | 启动器：执行 profile 配置的外部 Agent 命令，cwd = 启动目录，env 合并，参数透传，退出码与信号转发 | `alent <profile> ...` 真正启动 |
-| M3         | `data/` 落地会话历史；可选 `alent use` 持久化当前 profile（`state.json`，届时先定归属）          | 会话隔离可验证                 |
-| M4         | profile 导出 / 导入、评估数据迁移到 `XDG_DATA_HOME`                                              | 按需                           |
+| 阶段       | 内容                                                                                                                  | 交付                       |
+| ---------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| M1（本轮） | profile 模型 / 选择 / create / list / show / remove、doctor 改造、打码、测试、文档                                    | 第 10 节验收标准全绿       |
+| M2         | 启动器：进入 Agent 的交互界面（类似 Claude Code），cwd = 启动目录，env 合并，stdio 继承，不转发参数，退出码与信号转发 | `alent <profile>` 真正启动 |
+| M3         | `data/` 落地会话历史；可选 `alent use` 持久化当前 profile（`state.json`，届时先定归属）                               | 会话隔离可验证             |
+| M4         | profile 导出 / 导入、评估数据迁移到 `XDG_DATA_HOME`                                                                   | 按需                       |
 
-M2 需要先定：启动器是「外部命令」还是「内置 LLM 循环」。若为外部命令，profile 配置键为
-`command` / `args` / `env`；仍受「值为字符串」契约限制，`args` 需要分隔符约定。
+M2 需要先定：交互界面是「外部 Agent 命令」还是「内置 TUI」。外部命令场景下，profile
+配置键为 `command` / `env`（不需要 `args`：alent 不转发参数），仍受「值为字符串」契约限制。
 
 ## 10. 验收标准（M1）
 
-- [ ] `alent profile create work` 后的目录与 `config.json` 符合 3.2；根目录恰好是
-      `config.json` + `data/`。
+- [ ] `profiles/default/` 与 `profiles/work/` 并排；`create` 后根目录恰好是
+      `config.json` + `data/`（default 也一样）。
 - [ ] `alent` 与 `alent work` 解析到不同的 config / data；工作目录始终是启动目录。
-- [ ] 旧配置路径与现有输出保持兼容（现有 4 条 CLI 测试不改也通过）。
+- [ ] 旧 `$ALENT_HOME/config.json` 仍被 default 读取并在 doctor 标 `(legacy)`；
+      新路径出现后旧文件被忽略。
+- [ ] `alent <profile>` 传额外参数时报中文错误，退出码为 1。
 - [ ] 非法 / 保留 / 重复 / 不存在 / 删除保护均有中文可操作报错，退出码为 1。
 - [ ] `doctor` 与 `profile show` 对敏感键打码。
 - [ ] README 更新使用、配置、目录结构。
@@ -394,13 +418,11 @@ M2 需要先定：启动器是「外部命令」还是「内置 LLM 循环」。
 
 ## 11. 风险与待决
 
-1. **commander 全局选项**：`--help` / `--version` 会被 program 拦截，M2 透传给 Agent 时
-   需用 `--` 分隔或改用 `run` 子命令。
-2. **布局不对称**：default 占用 `$ALENT_HOME`（root 下多一个 `profiles/`），命名 profile
-   在 `profiles/<name>` 下。已文档化；若后续要统一，提供迁移命令。
-3. **环境变量是全局的**：所有 profile 共享同一组 `ALENT_*`。这是优先级规则的直接结果，
-   文档明确；profile 级环境变量需要另设前缀，M3 再议。
-4. **删除不可逆**：只允许 `--force`，不做交互确认（避免 CLI 在非 TTY 场景挂起）。
-5. **数据也在 `$ALENT_HOME` 下**：M1 把 `data/` 放在配置目录内，M4 再评估是否迁移到
-   `XDG_DATA_HOME`。
-6. **`ALENT_LOG_LEVEL` 不再出现在 doctor 的配置项列表**：有意行为变更，README 说明。
+1. **终端接管（M2）**：启动后是独立交互界面，alent 不转发参数、不解析输入；M2 需要
+   stdio 继承、信号转发（SIGINT/SIGTERM）与退出码透传，要用真实终端验证。
+2. **旧路径兼容**：default 的旧 `$ALENT_HOME/config.json` 是只读回退，长期保留会让人
+   困惑；新路径出现即忽略旧文件，M4 提供迁移命令并持续在 doctor 中提示。
+3. **环境变量是全局的**（暂不处理）：所有 profile 共享同一组 `ALENT_*`；profile 级
+   环境变量需要另设前缀，M3 再议。
+4. **数据与配置同目录**：每个 profile 只有 `config.json` 和 `data/`，数据跟着配置走，
+   不存在单独的配置目录或数据目录；M4 再评估是否把 `data/` 迁到 `XDG_DATA_HOME`。

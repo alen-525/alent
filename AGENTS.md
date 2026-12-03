@@ -219,10 +219,10 @@ src/cli.ts ──► src/commands/* ──► src/core/ | src/config/ | src/util
 
 优先级：**`ALENT_*` 环境变量 > 配置文件**。实现细节不许在别处重写。
 
-- 文件路径：`$XDG_CONFIG_HOME/alent/config.json`，未设置时 `~/.config/alent/config.json`。路径只能由 `resolveConfigPath()` 计算，**禁止**手拼字符串。
+- 文件路径：`$XDG_CONFIG_HOME/alent/profiles/<profile>/config.json`（default 是 `profiles/default/config.json`）；旧 `$XDG_CONFIG_HOME/alent/config.json` 只作 default 的只读兼容回退。路径只能由 `resolveProfilePaths()` / `resolveConfigPath()` 计算，**禁止**手拼字符串。
 - 文件必须是 JSON **对象**，值必须是**字符串**（当前契约）；解析失败要给中文可读错误。
 - 环境变量键映射：`ALENT_FOO_BAR` → `fooBar`（去前缀、转小写、`_x` 转大写）。不要自己发明第二套映射。
-- 读取结果统一是 `ResolvedConfig { filePath, fileExists, values, sources }`；需要「值来自 env 还是 file」时用 `sources`。
+- 读取结果统一是 `ResolvedConfig { profile, filePath, fileExists, values, sources }`；需要「值来自 env 还是 file」时用 `sources`。
 
 ```ts
 // ✅ 命令里这样取值
@@ -246,7 +246,7 @@ readFileSync(path.join(os.homedir(), ".config/alent/config.json"));
 - 也不得写进默认值或 fallback（`?? "sk-xxx"` 一律禁止）。
 - 只在运行时从 `loadConfig()` 取；缺失时给出可操作的报错（见上例）。
 - `.env` / `.env.*` 已被 gitignore；除 `.env.example` 外不允许提交任何环境文件；不要引入 `dotenv`（隐式加载会绕过配置层）。
-- **日志脱敏**：配置键名匹配 `/key|token|secret|password|credential/i` 时，输出前必须打码（`sk-****abcd` 或整体 `***`）。`doctor` 目前直接打印原值，**新增敏感配置项的同一个改动里必须补上打码逻辑**。
+- **日志脱敏**：配置键名匹配 `/key|token|secret|password|credential/i` 时，输出前必须打码（`sk-****abcd` 或整体 `***`）。统一走 `src/utils/mask.ts` 的 `maskValue()`（`doctor` / `profile show` 已接入），**禁止**在命令里各写一套。
 
 ### R8 — 新增一个配置项的标准动作
 
@@ -278,7 +278,7 @@ log.error("配置读取失败: ..."); // stderr
 ### R10 — 错误处理纪律
 
 - `catch` 后必须处理：要么记录并通过 `errorMessage(error)` 转成可读文本，要么重新抛出。禁止空 `catch {}`。
-- 统一用 `src/utils/errors.ts` 的 `errorMessage()`；不要在命令里重复 `error instanceof Error ? ... : String(...)`（唯一例外是 `config/index.ts` 中为保持模块零依赖而定制的私有实现——新增命令一律用公共工具）。
+- 统一用 `src/utils/errors.ts` 的 `errorMessage()`；不要在命令或配置层重复 `error instanceof Error ? ... : String(...)`。
 - 失败时设 `process.exitCode = 1`，**不要** `process.exit(1)`：让输出 flush、让测试能拿到完整 stdout。
 - 错误信息要包含「哪个文件/哪个配置项/怎么修」，不要只抛 `Failed`。
 
@@ -420,8 +420,10 @@ pnpm biome check --write . && pnpm tsc --noEmit && pnpm vitest run
 
 - Node `v26.7.0`（本地）／CI 覆盖 24、26；pnpm `11.21.0`
 - TS `7.0.2`、Biome `2.6.9`、Vitest `5.1.2`、commander `15.1.0`
-- 现有测试：`tests/config.test.ts`（6 例）、`tests/cli.test.ts`（4 例），全绿
-- 现有命令：`doctor`（打印 Node/平台/配置文件路径与配置项来源）
+- 现有测试：`tests/config.test.ts`（9 例）、`tests/profile.test.ts`（11 例）、
+  `tests/mask.test.ts`（3 例）、`tests/cli.test.ts`（16 例），共 39 例，全绿
+- 现有命令：`doctor`（打印 Node/平台/配置文件路径与配置项来源）、
+  `profile create/list/show/remove`、`alent <profile>`（M1 解析摘要）
 - 三道门禁当前均通过；任何一次提交前它们也必须通过
 
 改动若让上述任一数字或行为变化，属于**有意变更**：在提交信息里说明，并同步本文件与 `README.md`。

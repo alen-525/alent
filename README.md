@@ -24,29 +24,42 @@ pnpm link --global   # 之后全局可用 alent
 ## 使用
 
 ```bash
-alent --help
-alent doctor   # 查看运行环境与配置解析结果
+alent                            # 使用 default profile
+alent work                       # 使用 work profile
+alent profile create work        # 创建 profile
+alent profile list               # 列出 profile
+alent profile show work          # 查看 profile
+alent profile remove work --force
+alent doctor                     # 查看运行环境与配置解析结果
+alent doctor --profile work
 ```
+
+`alent <profile>` 不接受额外参数；M2 起会进入交互界面，参数不转发。
 
 ## 配置
 
-优先级：环境变量 > 配置文件。
+优先级：环境变量 > profile 的 `config.json`。
 
-- 配置文件：`$XDG_CONFIG_HOME/alent/config.json`，未设置时用 `~/.config/alent/config.json`。
-  必须是 JSON 对象，值必须是字符串。
+- profile 目录：`$XDG_CONFIG_HOME/alent/profiles/<name>/`；未设置 `XDG_CONFIG_HOME` 时用
+  `~/.config/alent/profiles/<name>/`。
+- 每个 profile 只有 `config.json` 和 `data/`。
+- default 读取顺序：`profiles/default/config.json` → 旧
+  `$XDG_CONFIG_HOME/alent/config.json`（只读兼容）→ 空配置。
+- `config.json` 必须是 JSON 对象，值必须是字符串。
 - 环境变量：`ALENT_` 前缀，例如 `ALENT_FOO_BAR` 映射为配置项 `fooBar`。
-- `ALENT_LOG_LEVEL` 控制日志级别：`debug` / `info` / `warn` / `error`。
+- `ALENT_PROFILE` 选择 profile；`ALENT_LOG_LEVEL` 控制日志级别：`debug` / `info` / `warn` / `error`。
+- 敏感键（`key` / `token` / `secret` / `password` / `credential`）输出时自动打码。
 
 ## 目录结构
 
 ```
-src/cli.ts          入口，注册命令
-src/commands/       命令注册
-src/config/         配置读取
-src/core/           日志等基础能力
-src/utils/          通用工具
+src/cli.ts           入口，注册命令
+src/commands/        命令注册
+src/config/          配置读取与 profile 布局
+src/core/            日志、配置项格式化
+src/utils/           通用工具
 scripts/check-env.ts 环境校验
-tests/              Vitest 测试
+tests/               Vitest 测试
 ```
 
 ## 开发

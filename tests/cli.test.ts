@@ -1,5 +1,13 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,11 +28,55 @@ function makeHome(contents?: string): string {
   return dir;
 }
 
-function run(args: string[], configHome: string): string {
+function cleanEnv(
+  configHome: string,
+  extra: NodeJS.ProcessEnv = {},
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.startsWith("ALENT_")) {
+      env[key] = value;
+    }
+  }
+  return { ...env, XDG_CONFIG_HOME: configHome, ...extra };
+}
+
+interface RunOptions {
+  env?: NodeJS.ProcessEnv;
+  cwd?: string;
+}
+
+function run(
+  args: string[],
+  configHome: string,
+  options: RunOptions = {},
+): string {
   return execFileSync(process.execPath, [cliPath, ...args], {
     encoding: "utf8",
-    env: { ...process.env, XDG_CONFIG_HOME: configHome },
+    env: cleanEnv(configHome, options.env),
+    cwd: options.cwd,
   });
+}
+
+function runFail(
+  args: string[],
+  configHome: string,
+  options: RunOptions = {},
+): { status: number | null; stdout: string; stderr: string } {
+  const result = spawnSync(process.execPath, [cliPath, ...args], {
+    encoding: "utf8",
+    env: cleanEnv(configHome, options.env),
+    cwd: options.cwd,
+  });
+  return {
+    status: result.status,
+    stdout: result.stdout ?? "",
+    stderr: result.stderr ?? "",
+  };
+}
+
+function profilePath(home: string, name: string, ...parts: string[]): string {
+  return path.join(home, "alent", "profiles", name, ...parts);
 }
 
 afterEach(() => {
@@ -38,19 +90,152 @@ describe("alent CLI", () => {
     expect(run(["--version"], makeHome())).toBe(`${pkg.version}\n`);
   });
 
-  it("lists the doctor command in help", () => {
-    expect(run(["--help"], makeHome())).toContain("doctor");
+  it("lists the doctor and profile commands in help", () => {
+    const output = run(["--help"], makeHome());
+
+    expect(output).toContain("doctor");
+    expect(output).toContain("profile");
   });
 
-  it("reports config entries resolved from the file", () => {
+  it("reports config entries resolved from the legacy file", () => {
     const output = run(["doctor"], makeHome('{"region":"cn"}'));
 
     expect(output).toContain("Node:");
     expect(output).toContain("region = cn (file)");
+    expect(output).toContain("(legacy)");
     expect(output).not.toContain("(missing)");
   });
 
   it("marks a missing config file", () => {
     expect(run(["doctor"], makeHome())).toContain("(missing)");
+  });
+
+  it("creates a profile with only config.json and data/", () => {
+    const home = makeHome();
+
+    expect(run(["profile", "create", "work"], home)).toContain(
+      "已创建 profile: work",
+    );
+    expect(readdirSync(profilePath(home, "work")).sort()).toEqual([
+      "config.json",
+      "data",
+    ]);
+  });
+
+  it("rejects duplicate profiles", () => {
+    const home = makeHome();
+    run(["profile", "create", "work"], home);
+
+    const result = runFail(["profile", "create", "work"], home);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("已存在");
+  });
+
+  it("lists default and created profiles", () => {
+    const home = makeHome();
+    run(["profile", "create", "work"], home);
+
+    const output = run(["profile", "list"], home);
+
+    expect(output).toContain("default");
+    expect(output).toContain("work");
+    expect(output).toContain(
+      path.join(home, "alent", "profiles", "default", "config.json"),
+    );
+  });
+
+  it("masks sensitive values in profile show", () => {
+    const home = makeHome();
+    run(["profile", "create", "work"], home);
+    writeFileSync(
+      profilePath(home, "work", "config.json"),
+      '{"apiKey":"sk-1234567890abcd"}',
+    );
+
+    expect(run(["profile", "show", "work"], home)).toContain(
+      "apiKey = sk-1****abcd (file)",
+    );
+  });
+
+  it("requires --force to remove a profile", () => {
+    const home = makeHome();
+    run(["profile", "create", "work"], home);
+
+    const refused = runFail(["profile", "remove", "work"], home);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("--force");
+    expect(existsSync(profilePath(home, "work"))).toBe(true);
+
+    run(["profile", "remove", "work", "--force"], home);
+    expect(existsSync(profilePath(home, "work"))).toBe(false);
+  });
+
+  it("keeps list working when one profile config is broken", () => {
+    const home = makeHome();
+    run(["profile", "create", "work"], home);
+    writeFileSync(profilePath(home, "work", "config.json"), "{not json");
+
+    expect(run(["profile", "list"], home)).toContain("work");
+
+    const shown = runFail(["profile", "show", "work"], home);
+    expect(shown.status).toBe(1);
+    expect(shown.stderr).toContain("不是合法 JSON");
+  });
+
+  it("resolves a named profile and uses the launch directory", () => {
+    const home = makeHome();
+    const cwd = makeHome();
+    run(["profile", "create", "work"], home);
+
+    const output = run(["work"], home, { cwd });
+
+    expect(output).toContain("Profile: work (cli)");
+    expect(output).toContain(`Working dir: ${realpathSync(cwd)} (启动目录)`);
+  });
+
+  it("falls back to the legacy config for default", () => {
+    const home = makeHome('{"region":"cn"}');
+
+    const output = run([], home);
+
+    expect(output).toContain("Profile: default (default)");
+    expect(output).toContain(
+      `${path.join(home, "alent", "config.json")} (legacy)`,
+    );
+  });
+
+  it("checks a specific profile with doctor", () => {
+    const home = makeHome();
+    run(["profile", "create", "work"], home);
+    writeFileSync(profilePath(home, "work", "config.json"), '{"region":"cn"}');
+
+    const output = run(["doctor", "--profile", "work"], home);
+
+    expect(output).toContain("Profile: work (cli)");
+    expect(output).toContain("region = cn (file)");
+  });
+
+  it("reads the profile selected by ALENT_PROFILE", () => {
+    const home = makeHome();
+    run(["profile", "create", "work"], home);
+
+    const output = run(["doctor"], home, { env: { ALENT_PROFILE: "work" } });
+
+    expect(output).toContain("Profile: work (env)");
+  });
+
+  it("rejects unknown profiles", () => {
+    const result = runFail(["missing"], makeHome());
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("不存在");
+  });
+
+  it("rejects extra arguments", () => {
+    const result = runFail(["work", "foo"], makeHome());
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("不接受额外参数");
   });
 });

@@ -1,10 +1,15 @@
-import { readFileSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { errorMessage } from "../utils/errors.ts";
+import {
+  DEFAULT_PROFILE,
+  resolveLegacyConfigPath,
+  resolveProfilePaths,
+} from "./profiles.ts";
 
 export type ConfigSource = "env" | "file";
 
 export interface ResolvedConfig {
+  profile: string;
   filePath: string;
   fileExists: boolean;
   values: Record<string, string>;
@@ -14,21 +19,35 @@ export interface ResolvedConfig {
 export interface LoadConfigOptions {
   env?: NodeJS.ProcessEnv;
   configPath?: string;
+  profile?: string;
 }
 
 const ENV_PREFIX = "ALENT_";
+const RESERVED_ENV_KEYS = new Set(["PROFILE", "LOG_LEVEL"]);
 
 export function resolveConfigPath(
   env: NodeJS.ProcessEnv = process.env,
+  profile: string = DEFAULT_PROFILE,
 ): string {
-  const configHome =
-    env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), ".config");
-  return path.join(configHome, "alent", "config.json");
+  return resolveProfilePaths(profile, env).configFile;
 }
 
 export function loadConfig(options: LoadConfigOptions = {}): ResolvedConfig {
   const env = options.env ?? process.env;
-  const filePath = options.configPath ?? resolveConfigPath(env);
+  const profile = options.profile ?? DEFAULT_PROFILE;
+  let filePath = options.configPath ?? resolveConfigPath(env, profile);
+
+  if (
+    options.configPath === undefined &&
+    profile === DEFAULT_PROFILE &&
+    !existsSync(filePath)
+  ) {
+    const legacyPath = resolveLegacyConfigPath(env);
+    if (existsSync(legacyPath)) {
+      filePath = legacyPath;
+    }
+  }
+
   const values: Record<string, string> = {};
   const sources: Record<string, ConfigSource> = {};
 
@@ -51,7 +70,12 @@ export function loadConfig(options: LoadConfigOptions = {}): ResolvedConfig {
       continue;
     }
 
-    const key = toConfigKey(name.slice(ENV_PREFIX.length));
+    const envKey = name.slice(ENV_PREFIX.length);
+    if (RESERVED_ENV_KEYS.has(envKey)) {
+      continue;
+    }
+
+    const key = toConfigKey(envKey);
     if (key === "") {
       continue;
     }
@@ -60,7 +84,7 @@ export function loadConfig(options: LoadConfigOptions = {}): ResolvedConfig {
     sources[key] = "env";
   }
 
-  return { filePath, fileExists, values, sources };
+  return { profile, filePath, fileExists, values, sources };
 }
 
 function valuesFromFile(
@@ -102,8 +126,4 @@ function toConfigKey(raw: string): string {
   return raw
     .toLowerCase()
     .replace(/_([a-z0-9])/g, (_match, char: string) => char.toUpperCase());
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

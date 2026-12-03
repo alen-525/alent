@@ -6,15 +6,21 @@ import { loadConfig, resolveConfigPath } from "../src/config/index.ts";
 
 const tempDirs: string[] = [];
 
-function makeHome(contents?: string): string {
+function makeHome(): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), "alent-config-"));
   tempDirs.push(dir);
-  if (contents !== undefined) {
-    const file = path.join(dir, "alent", "config.json");
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, contents);
-  }
   return dir;
+}
+
+function writeConfig(home: string, parts: string[], contents: string): string {
+  const file = path.join(home, "alent", ...parts);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, contents);
+  return file;
+}
+
+function envFor(home: string): NodeJS.ProcessEnv {
+  return { XDG_CONFIG_HOME: home };
 }
 
 afterEach(() => {
@@ -24,59 +30,102 @@ afterEach(() => {
 });
 
 describe("resolveConfigPath", () => {
-  it("uses XDG_CONFIG_HOME when it is set", () => {
+  it("points at the default profile config", () => {
     const home = makeHome();
-    expect(resolveConfigPath({ XDG_CONFIG_HOME: home })).toBe(
-      path.join(home, "alent", "config.json"),
+
+    expect(resolveConfigPath(envFor(home))).toBe(
+      path.join(home, "alent", "profiles", "default", "config.json"),
     );
   });
 });
 
 describe("loadConfig", () => {
-  it("returns an empty config when the file is missing", () => {
-    const config = loadConfig({ env: { XDG_CONFIG_HOME: makeHome() } });
+  it("returns an empty config when nothing exists", () => {
+    const config = loadConfig({ env: envFor(makeHome()) });
 
+    expect(config.profile).toBe("default");
     expect(config.fileExists).toBe(false);
     expect(config.values).toEqual({});
   });
 
-  it("reads string values from the config file", () => {
-    const config = loadConfig({
-      env: { XDG_CONFIG_HOME: makeHome('{"apiKey":"file-key","region":"cn"}') },
-    });
+  it("reads the default profile config", () => {
+    const home = makeHome();
+    const file = writeConfig(
+      home,
+      ["profiles", "default", "config.json"],
+      '{"region":"cn"}',
+    );
+    const config = loadConfig({ env: envFor(home) });
 
-    expect(config.fileExists).toBe(true);
-    expect(config.values).toEqual({ apiKey: "file-key", region: "cn" });
-    expect(config.sources).toEqual({ apiKey: "file", region: "file" });
+    expect(config.filePath).toBe(file);
+    expect(config.values).toEqual({ region: "cn" });
+    expect(config.sources).toEqual({ region: "file" });
   });
 
-  it("lets ALENT_* environment variables override file values", () => {
+  it("falls back to the legacy config path for default", () => {
+    const home = makeHome();
+    const file = writeConfig(home, ["config.json"], '{"region":"legacy"}');
+    const config = loadConfig({ env: envFor(home) });
+
+    expect(config.filePath).toBe(file);
+    expect(config.values).toEqual({ region: "legacy" });
+  });
+
+  it("prefers the new default path over the legacy file", () => {
+    const home = makeHome();
+    writeConfig(home, ["config.json"], '{"region":"legacy"}');
+    writeConfig(
+      home,
+      ["profiles", "default", "config.json"],
+      '{"region":"new"}',
+    );
+
+    expect(loadConfig({ env: envFor(home) }).values.region).toBe("new");
+  });
+
+  it("reads a named profile", () => {
+    const home = makeHome();
+    writeConfig(home, ["profiles", "work", "config.json"], '{"region":"work"}');
+
+    const config = loadConfig({ env: envFor(home), profile: "work" });
+
+    expect(config.profile).toBe("work");
+    expect(config.values).toEqual({ region: "work" });
+  });
+
+  it("lets ALENT_* override file values and skips control keys", () => {
+    const home = makeHome();
+    writeConfig(
+      home,
+      ["profiles", "work", "config.json"],
+      '{"apiKey":"file-key","region":"cn"}',
+    );
+
     const config = loadConfig({
       env: {
-        XDG_CONFIG_HOME: makeHome('{"apiKey":"file-key","region":"cn"}'),
+        XDG_CONFIG_HOME: home,
+        ALENT_PROFILE: "work",
+        ALENT_LOG_LEVEL: "debug",
         ALENT_API_KEY: "env-key",
-        ALENT_FOO_BAR: "baz",
       },
+      profile: "work",
     });
 
-    expect(config.values).toEqual({
-      apiKey: "env-key",
-      region: "cn",
-      fooBar: "baz",
-    });
+    expect(config.values).toEqual({ apiKey: "env-key", region: "cn" });
     expect(config.sources.apiKey).toBe("env");
-    expect(config.sources.fooBar).toBe("env");
   });
 
   it("rejects malformed JSON", () => {
-    expect(() =>
-      loadConfig({ env: { XDG_CONFIG_HOME: makeHome("{not json") } }),
-    ).toThrow(/不是合法 JSON/);
+    const home = makeHome();
+    writeConfig(home, ["profiles", "default", "config.json"], "{not json");
+
+    expect(() => loadConfig({ env: envFor(home) })).toThrow(/不是合法 JSON/);
   });
 
   it("rejects non-string values", () => {
-    expect(() =>
-      loadConfig({ env: { XDG_CONFIG_HOME: makeHome('{"apiKey":42}') } }),
-    ).toThrow(/必须是字符串/);
+    const home = makeHome();
+    writeConfig(home, ["profiles", "default", "config.json"], '{"apiKey":42}');
+
+    expect(() => loadConfig({ env: envFor(home) })).toThrow(/必须是字符串/);
   });
 });
